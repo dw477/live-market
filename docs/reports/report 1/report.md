@@ -21,6 +21,6 @@ The dashboard covers one instrument and one interval. Yahoo quote and volume tim
 
 ## Submission links
 
-- GitHub repository URL — 
-- Exact submission commit — 
-- [30–60 second demonstration video](recording1.mp4)
+- [GitHub repository](https://github.com/dw477/live-market)
+- Submission commit [`9f8e68a`](https://github.com/dw477/live-market/commit/9f8e68ac794c8405f5677720a583c2baeb6e15a0)
+- [30–60 second demonstration video](https://github.com/dw477/live-market/blob/9f8e68ac794c8405f5677720a583c2baeb6e15a0/docs/reports/report%201/recording1.mp4)

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from market import CHART_LIMIT, MINUTE, SYMBOL, MarketStore
+from strategy import PaperStrategy, chart_indicators
 
 ROOT = Path(__file__).resolve().parent
 FRESH_MS = 90_000
@@ -158,7 +159,11 @@ async def lifespan(app):
     yf.config.debug.hide_exceptions = False
     store = MarketStore(os.environ.get("MARKET_DB", str(ROOT / "data" / "market.sqlite3")))
     feed = app.state.feed = Feed(store)
-    feed.quote_task = asyncio.create_task(feed.quotes())
+    feed.paused = os.environ.get("MARKET_START_PAUSED") == "1"
+    if feed.paused:
+        feed.state = "unavailable"
+    else:
+        feed.quote_task = asyncio.create_task(feed.quotes())
     tasks = [asyncio.create_task(feed.history()), asyncio.create_task(feed.clock())]
     try:
         yield
@@ -183,6 +188,28 @@ async def index():
 @app.get("/api/replay")
 async def replay():
     return app.state.feed.store.replay()
+
+
+@app.get("/api/strategy/indicators")
+async def indicators():
+    return chart_indicators(app.state.feed.store.snapshot())
+
+
+@app.get("/api/strategy/replay")
+async def strategy_replay():
+    strategy = PaperStrategy()
+    rows = app.state.feed.store.replay()
+    return dict(initial_account=strategy.account(), frames=[
+        dict(observation=row, strategy=strategy.observe(row)) for row in rows
+    ])
+
+
+@app.get("/api/strategy/backtest")
+async def backtest():
+    strategy = PaperStrategy()
+    for row in app.state.feed.store.observations():
+        strategy.observe(row)
+    return strategy.results()
 
 
 @app.websocket("/ws")

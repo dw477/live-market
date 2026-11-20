@@ -31,8 +31,32 @@
         <div><span class="label">SQLite observation</span><strong>{{ observationLabel }}</strong></div>
       </div>
       <div class="chart-title">Price (USD) / Volume <span>{{ candleState }}</span></div>
+      <div class="indicators" aria-label="Moving averages">
+        <span class="short-line">SMA(3) <strong>{{ lastIndicator ? usd(lastIndicator.sma_short) : '—' }}</strong></span>
+        <span class="long-line">SMA(8) <strong>{{ lastIndicator ? usd(lastIndicator.sma_long) : '—' }}</strong></span>
+        <span v-if="lastCross">Latest crossover <strong>{{ lastCross.crossover === 'up' ? 'Up' : 'Down' }}</strong> · {{ utc(lastCross.start_ms) }} UTC</span>
+        <span v-else>{{ lastIndicator ? 'No crossover yet' : 'Waiting for eight completed candles' }}</span>
+      </div>
       <div ref="chartElement" id="chart" aria-label="BTC-USD candlestick and volume chart"></div>
       <p class="notice" role="status">{{ notice }}</p>
+    </section>
+    <section v-if="replaying" class="panel strategy-panel" aria-labelledby="paper-title">
+      <h2 id="paper-title">Replay paper account</h2>
+      <p class="detail">Signals use the first completed candle received for each minute. The chart also shows later price corrections.</p>
+      <account-summary :account="replayAccount"></account-summary>
+      <order-history :orders="paperOrders"></order-history>
+    </section>
+    <section class="panel strategy-panel" aria-labelledby="backtest-title">
+      <div class="section-heading">
+        <h2 id="backtest-title">Historical backtest</h2>
+        <button @click="runBacktest" :disabled="backtestLoading">Run backtest</button>
+      </div>
+      <p v-if="backtestState" class="detail" role="status">{{ backtestState }}</p>
+      <template v-if="backtestResult && backtestResult.bars">
+        <p class="detail">{{ backtestResult.bars }} completed candles · {{ utc(backtestResult.start_ms) }} to {{ utc(backtestResult.end_ms) }} UTC</p>
+        <account-summary :account="backtestResult.account"></account-summary>
+        <order-history :orders="backtestResult.orders"></order-history>
+      </template>
     </section>
   </main>
 </body>

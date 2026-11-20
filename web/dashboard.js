@@ -1,7 +1,47 @@
 const { createApp, ref, computed, onMounted } = Vue;
-const { createChart, CandlestickSeries, HistogramSeries } = LightweightCharts;
+const { createChart, CandlestickSeries, HistogramSeries, LineSeries, createSeriesMarkers } = LightweightCharts;
+
+const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const usd = value => money.format(value);
+const utc = value => value == null ? "—" : new Date(value).toISOString().slice(0, 19).replace("T", " ");
+
+const AccountSummary = {
+  props: ["account"],
+  setup: () => ({ usd }),
+  template: `
+    <dl v-if="account" class="account">
+      <div><dt>Cash</dt><dd>{{ usd(account.cash) }}</dd></div>
+      <div><dt>Position</dt><dd>{{ account.position.toFixed(2) }} BTC</dd></div>
+      <div><dt>Equity</dt><dd>{{ usd(account.equity) }}</dd></div>
+      <div><dt>Realized P&amp;L</dt><dd>{{ usd(account.realized) }}</dd></div>
+      <div><dt>Unrealized P&amp;L</dt><dd>{{ usd(account.unrealized) }}</dd></div>
+      <div><dt>Return</dt><dd>{{ account.return_pct.toFixed(2) }}%</dd></div>
+    </dl>`,
+};
+
+const OrderHistory = {
+  props: ["orders"],
+  setup: () => ({ usd, utc }),
+  template: `
+    <div v-if="orders.length" class="order-scroll">
+      <table>
+        <caption>Orders and fills · UTC</caption>
+        <thead><tr><th scope="col">Order</th><th scope="col">Signal</th><th scope="col">Placed</th>
+          <th scope="col">Fill</th><th scope="col">Status</th></tr></thead>
+        <tbody><tr v-for="order in orders" :key="order.id">
+          <th scope="row">#{{ order.id }} {{ order.side }} {{ order.quantity }} BTC</th>
+          <td>{{ utc(order.signal_ms) }}<small>{{ usd(order.signal_price) }} · Observation #{{ order.signal_observation_id }}</small></td>
+          <td>{{ utc(order.order_ms) }}</td>
+          <td>{{ utc(order.fill_ms) }}<small v-if="order.fill_ms != null">{{ usd(order.fill_price) }} · Observation #{{ order.fill_observation_id }}</small></td>
+          <td class="order-status">{{ order.status }}<small v-if="order.reason">{{ order.reason }}</small></td>
+        </tr></tbody>
+      </table>
+    </div>
+    <p v-else class="detail">No orders yet.</p>`,
+};
 
 createApp({
+  components: { AccountSummary, OrderHistory },
   setup() {
     const chartElement = ref(null);
     const connected = ref(false);
@@ -13,8 +53,17 @@ createApp({
     const now = ref(Date.now());
     const liveRows = new Map();
     const replayRows = new Map();
-    let chart, candles, volume, socket;
+    const replayAccount = ref(null);
+    const replayOrders = ref(new Map());
+    const backtestResult = ref(null);
+    const backtestState = ref("");
+    const backtestLoading = ref(false);
+    const indicatorPoints = ref([]);
+    let livePoints = [];
+    let replayPoints = [];
+    let chart, candles, volume, shortLine, longLine, crossoverMarkers, socket;
     let replayRun = 0;
+    let indicatorRequest = 0;
 
     const feedState = computed(() => replaying.value ? "replay" :
       connected.value ? status.value.state || "connecting" : "local connection lost");
@@ -31,7 +80,39 @@ createApp({
       return id ? "#" + id : "—";
     });
     const candleState = computed(() => current.value ?
-      current.value.complete ? "Last candle complete" : "Current candle open" : "");
+      current.value.complete ? "Last candle complete" : "Open candle · awaiting close" : "");
+    const lastIndicator = computed(() => indicatorPoints.value.at(-1));
+    const lastCross = computed(() => indicatorPoints.value.findLast(point => point.crossover));
+    const paperOrders = computed(() => Array.from(replayOrders.value.values()));
+
+    function renderIndicators() {
+      const points = replaying.value ? replayPoints : livePoints;
+      const displayedRows = replaying.value ? replayRows : liveRows;
+      indicatorPoints.value = points.filter(point => displayedRows.has(point.start_ms)).slice(-60);
+      shortLine.setData(indicatorPoints.value.map(point => ({ time: point.start_ms / 1000, value: point.sma_short })));
+      longLine.setData(indicatorPoints.value.map(point => ({ time: point.start_ms / 1000, value: point.sma_long })));
+      crossoverMarkers.setMarkers(indicatorPoints.value.filter(point => point.crossover).map(point => ({
+        time: point.start_ms / 1000,
+        position: point.crossover === "up" ? "belowBar" : "aboveBar",
+        shape: point.crossover === "up" ? "arrowUp" : "arrowDown",
+        color: point.crossover === "up" ? "#61d6ae" : "#f17885",
+        text: point.crossover === "up" ? "Up cross" : "Down cross",
+      })));
+    }
+
+    async function refreshLiveIndicators() {
+      const request = ++indicatorRequest;
+      try {
+        const response = await fetch("/api/strategy/indicators");
+        if (!response.ok) return;
+        const points = await response.json();
+        if (request !== indicatorRequest) return;
+        livePoints = points;
+        if (!replaying.value) renderIndicators();
+      } catch {
+        // The WebSocket will request fresh indicators after reconnecting.
+      }
+    }
 
     function render(fit = false) {
       const rows = [...(replaying.value ? replayRows : liveRows).values()]
@@ -45,6 +126,7 @@ createApp({
         if (row.volume === null) return { time };
         return { time, value: row.volume, color: row.close >= row.open ? "#328974" : "#aa525f" };
       }));
+      renderIndicators();
       if (fit) chart.timeScale().fitContent();
     }
 
@@ -68,12 +150,15 @@ createApp({
           return;
         }
         const firstBar = liveRows.size === 0;
+        let refreshIndicators = message.type === "snapshot";
         if (message.type === "snapshot") {
           liveRows.clear();
           for (const row of message.observations) liveRows.set(row.start_ms, row);
           status.value = message.status;
         } else {
           const row = message.observation;
+          const previous = liveRows.get(row.start_ms);
+          refreshIndicators = Boolean(row.complete && (!previous?.complete || previous.close !== row.close));
           if (liveRows.size >= 60 && !liveRows.has(row.start_ms)) {
             const oldest = Math.min(...liveRows.keys());
             if (row.start_ms < oldest) return;
@@ -82,6 +167,7 @@ createApp({
           liveRows.set(row.start_ms, row);
         }
         if (!replaying.value) render(message.type === "snapshot" || firstBar);
+        if (refreshIndicators) refreshLiveIndicators();
       };
     }
 
@@ -94,26 +180,51 @@ createApp({
         return;
       }
       replayRows.clear();
+      replayPoints = [];
+      replayOrders.value.clear();
+      replayAccount.value = null;
       recorded.value = null;
       render();
       notice.value = "Loading SQLite observations…";
       try {
-        const response = await fetch("/api/replay");
+        const response = await fetch("/api/strategy/replay");
         if (!response.ok) throw new Error("Replay request failed");
-        const rows = await response.json();
+        const { initial_account: initialAccount, frames } = await response.json();
         if (run !== replayRun) return;
-        notice.value = rows.length ? "Playing stored observations in receipt order at a fixed pace." :
+        replayAccount.value = initialAccount;
+        notice.value = frames.length ? "Playing stored observations in receipt order at a fixed pace." :
           "No stored observations yet.";
-        for (const row of rows) {
+        for (const { observation: row, strategy } of frames) {
           if (run !== replayRun) return;
           recorded.value = row;
           replayRows.set(row.start_ms, row);
+          if (strategy) {
+            if (strategy.indicator) replayPoints.push(strategy.indicator);
+            replayAccount.value = strategy.account;
+            for (const order of strategy.orders) replayOrders.value.set(order.id, order);
+          }
           render(true);
           await new Promise(resolve => setTimeout(resolve, 100));
         }
-        if (run === replayRun && rows.length) notice.value = "Replay finished (" + rows.length + " observations).";
+        if (run === replayRun && frames.length) notice.value = "Replay finished (" + frames.length + " observations).";
       } catch {
         if (run === replayRun) notice.value = "SQLite replay is unavailable.";
+      }
+    }
+
+    async function runBacktest() {
+      backtestLoading.value = true;
+      backtestResult.value = null;
+      backtestState.value = "Running backtest…";
+      try {
+        const response = await fetch("/api/strategy/backtest");
+        if (!response.ok) throw new Error("Backtest request failed");
+        backtestResult.value = await response.json();
+        backtestState.value = backtestResult.value.bars ? "" : "No completed candles are available.";
+      } catch {
+        backtestState.value = "Backtest unavailable. Try again.";
+      } finally {
+        backtestLoading.value = false;
       }
     }
 
@@ -137,11 +248,19 @@ createApp({
         priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false,
       });
       volume.priceScale().applyOptions({ scaleMargins: { top: .78, bottom: 0 } });
+      shortLine = chart.addSeries(LineSeries, {
+        color: "#67c5f6", lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+      });
+      longLine = chart.addSeries(LineSeries, {
+        color: "#f4bd73", lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+      });
+      crossoverMarkers = createSeriesMarkers(candles, []);
       setInterval(() => { now.value = Date.now(); }, 250);
       connect();
     });
 
     return { chartElement, connected, status, replaying, notice, feedState, sourceTime,
-      age, observationLabel, candleState, toggleReplay, toggleOutage };
+      age, observationLabel, candleState, lastIndicator, lastCross, replayAccount, paperOrders,
+      backtestResult, backtestState, backtestLoading, toggleReplay, toggleOutage, runBacktest, usd, utc };
   },
 }).mount("#app");

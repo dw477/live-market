@@ -135,3 +135,7 @@ class MarketStore:
             SELECT source_ms, id FROM observations WHERE symbol = ? AND origin = 'quote'
             ORDER BY source_ms DESC, id DESC LIMIT 1
         """, (SYMBOL,)).fetchone()
+
+    def observations(self):
+        rows = self.db.execute("SELECT * FROM observations WHERE symbol = ? ORDER BY id", (SYMBOL,))
+        return (dict(row) for row in rows)
