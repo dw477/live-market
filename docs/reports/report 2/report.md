@@ -24,9 +24,9 @@ The results cover BTC-USD with two fixed windows and short samples. The fill pri
 ## Repository and evidence
 
 - [Repository](https://github.com/dw477/live-market)
-- [Commit ``](https://github.com/dw477/live-market/commit/)
-- [Readme File](https://github.com/dw477/live-market/blob/3d0c9fe192573011daedcefa84c20d47db97c867/README.md)
-- [Design](https://github.com/dw477/live-market/blob/3d0c9fe192573011daedcefa84c20d47db97c867/docs/design.md)
-- [Evidence](https://github.com/dw477/live-market/blob/3d0c9fe192573011daedcefa84c20d47db97c867/docs/evidence.md)
-- [AI Disclosure](https://github.com/dw477/live-market/blob/3d0c9fe192573011daedcefa84c20d47db97c867/AI-USE.md)
-- [Video]!(recording2.mp4)
+- [Commit `214cd8e`](https://github.com/dw477/live-market/commit/214cd8e033aa44fdc201c2a47edaa22edd39fe6d)
+- [Readme File](https://github.com/dw477/live-market/blob/214cd8e033aa44fdc201c2a47edaa22edd39fe6d/docs/README.md)
+- [Design](https://github.com/dw477/live-market/blob/214cd8e033aa44fdc201c2a47edaa22edd39fe6d/docs/design.md)
+- [Evidence](https://github.com/dw477/live-market/blob/214cd8e033aa44fdc201c2a47edaa22edd39fe6d/docs/evidence.md)
+- [AI Disclosure](https://github.com/dw477/live-market/blob/214cd8e033aa44fdc201c2a47edaa22edd39fe6d/docs/AI-USE.md)
+- [Demonstration video](https://github.com/dw477/live-market/blob/main/docs/reports/report%202/recording.mp4)
